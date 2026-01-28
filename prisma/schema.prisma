@@ -1,0 +1,357 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// TENANT & SUBSCRIPTION
+// ============================================
+
+model Tenant {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  domain      String?  @unique
+  logo        String?
+  address     String?
+  phone       String?
+  email       String?
+  siret       String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subscription Subscription?
+  users        User[]
+  departments  Department[]
+  vacataires   Vacataire[]
+  contracts    Contract[]
+  hoursDeclarations HourDeclaration[]
+  payments     Payment[]
+  auditLogs    AuditLog[]
+
+  @@index([slug])
+}
+
+model Subscription {
+  id             String   @id @default(cuid())
+  tenantId       String   @unique
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  plan           String   // STARTER, PRO, ENTERPRISE
+  status         String   // ACTIVE, PAST_DUE, CANCELLED, TRIAL
+  maxVacataires  Int      // Limit for STARTER plan
+  stripeCustomerId String?
+  stripeSubscriptionId String?
+  currentPeriodStart DateTime?
+  currentPeriodEnd DateTime?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+model User {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  email     String
+  password  String
+  name      String
+  firstName String?
+  lastName  String?
+  avatar    String?
+
+  role      String   // ADMIN, PEDAGOGICAL, VACATAIRE, COMPTABLE
+  isActive  Boolean  @default(true)
+  emailVerified DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  vacataireProfile Vacataire?
+  auditLogs       AuditLog[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([email])
+}
+
+// ============================================
+// VACATAIRE (SUBSTITUTE TEACHER)
+// ============================================
+
+model Vacataire {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId      String?  @unique
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  departmentId String?
+  department   Department? @relation(fields: [departmentId], references: [id])
+
+  // Personal Information
+  firstName   String
+  lastName    String
+  email       String
+  phone       String?
+  address     String?
+  city        String?
+  postalCode  String?
+  country     String?   @default("France")
+
+  // Professional Information
+  specialty   String?
+  education   String?  // Diplômes
+  birthDate   DateTime?
+  socialSecurityNumber String?
+
+  // Banking Information
+  bankAccountOwner String?
+  bankAccountIban String?
+  bankAccountBic String?
+
+  // Contractual Information
+  hourlyRate  Float
+  contractType String? // CDI, CDD, FREELANCE
+  status      String   // ACTIVE, INACTIVE, PENDING, ARCHIVED
+
+  // Documents
+  documents   String?  // JSON array of document URLs
+
+  // Notes
+  notes       String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contracts   Contract[]
+  hoursDeclarations HourDeclaration[]
+  payments     Payment[]
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@index([departmentId])
+  @@index([status])
+}
+
+// ============================================
+// DEPARTMENT
+// ============================================
+
+model Department {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name        String
+  code        String?
+  description String?
+  budget      Float?
+  isActive    Boolean  @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  vacataires  Vacataire[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+// ============================================
+// CONTRACT
+// ============================================
+
+model Contract {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  vacataireId String
+  vacataire   Vacataire @relation(fields: [vacataireId], references: [id], onDelete: Cascade)
+
+  contractNumber String @unique
+
+  startDate   DateTime
+  endDate     DateTime?
+
+  hourlyRate  Float
+  totalHours  Float?
+
+  status      String   // DRAFT, ACTIVE, COMPLETED, CANCELLED
+
+  documentUrl String?
+  signedAt    DateTime?
+  signedBy    String?
+
+  notes       String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  hoursDeclarations HourDeclaration[]
+
+  @@index([tenantId])
+  @@index([vacataireId])
+  @@index([status])
+  @@index([startDate])
+}
+
+// ============================================
+// HOURS DECLARATION
+// ============================================
+
+model HourDeclaration {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  vacataireId String
+  vacataire   Vacataire @relation(fields: [vacataireId], references: [id], onDelete: Cascade)
+
+  contractId  String?
+  contract    Contract? @relation(fields: [contractId], references: [id])
+
+  // Declaration period
+  periodStart DateTime
+  periodEnd   DateTime
+
+  // Hours breakdown (stored as JSON)
+  hours       String   // JSON: [{ date, courseCode, hours, subject, location }]
+
+  totalHours  Float
+
+  status      String   // DRAFT, SUBMITTED, VALIDATED, LOCKED, REJECTED
+
+  // Validation
+  submittedAt DateTime?
+  validatedAt DateTime?
+  validatedBy String?
+  rejectionReason String?
+
+  notes       String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  payment     Payment?
+
+  @@index([tenantId])
+  @@index([vacataireId])
+  @@index([status])
+  @@index([periodStart])
+}
+
+// ============================================
+// PAYMENT
+// ============================================
+
+model Payment {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  vacataireId String
+  vacataire   Vacataire @relation(fields: [vacataireId], references: [id])
+
+  hourDeclarationId String @unique
+  hourDeclaration   HourDeclaration @relation(fields: [hourDeclarationId], references: [id])
+
+  amount      Float
+  taxAmount   Float?
+  totalAmount Float
+
+  status      String   // PENDING, PAID, CANCELLED
+
+  paidAt      DateTime?
+  paymentMethod String?
+  paymentReference String?
+
+  invoiceUrl  String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([vacataireId])
+  @@index([status])
+  @@index([paidAt])
+}
+
+// ============================================
+// AUDIT LOG
+// ============================================
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+
+  action      String   // CREATE, UPDATE, DELETE, LOGIN, LOGOUT, etc.
+  entity      String   // VACATAIRE, CONTRACT, PAYMENT, etc.
+  entityId    String?
+  entityType  String?
+
+  changes     String?  // JSON of changes
+
+  ipAddress   String?
+  userAgent   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+}
+
+// ============================================
+// INVOICE (BILLING)
+// ============================================
+
+model Invoice {
+  id          String   @id @default(cuid())
+  tenantId    String
+
+  invoiceNumber String @unique
+
+  amount      Float
+  taxAmount   Float?
+  totalAmount Float
+
+  status      String   // DRAFT, SENT, PAID, OVERDUE, CANCELLED
+
+  dueDate     DateTime
+  paidAt      DateTime?
+
+  pdfUrl      String?
+
+  notes       String?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([status])
+  @@index([dueDate])
+}
